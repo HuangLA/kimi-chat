@@ -1,0 +1,84 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: kimi-chat-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: chatapp
+      POSTGRES_USER: chatapp
+      POSTGRES_PASSWORD: change-me-postgres-password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chatapp -d chatapp"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.kimi-cli
+      args:
+        # 改成 NAS 上真实用户的 UID / GID，避免 workspace 和 kimi-share 权限异常。
+        APP_UID: 1000
+        APP_GID: 1000
+    container_name: kimi-chat-backend
+    restart: unless-stopped
+    command: ["/bin/sh", "-c", "alembic upgrade head && uvicorn main:app --host 0.0.0.0 --port 8000"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://chatapp:change-me-postgres-password@postgres:5432/chatapp
+      BACKEND_CORS_ORIGINS: http://localhost,http://localhost:8088,http://127.0.0.1:8088
+      JWT_SECRET_KEY: change-me-jwt-secret
+      CREDENTIAL_ENCRYPTION_SECRET: change-me-credential-secret
+      JWT_ACCESS_TOKEN_EXPIRE_MINUTES: "1440"
+      ENABLE_REAL_LLM: "true"
+      MOCK_LLM: "false"
+      DEFAULT_PROVIDER: kimi
+      DEFAULT_MODEL: kimi-for-coding
+      # 当前项目仍然推荐每个用户在前端设置页保存自己的 Kimi Code Key。
+      # 如果你需要服务器级 fallback，也可以在这里直接填。
+      KIMI_CODE_API_KEY: ""
+      KIMI_CODE_BASE_URL: https://api.kimi.com/coding/v1
+      KIMI_CLI_ENABLED: "true"
+      KIMI_CLI_AUTO_APPROVE: "true"
+      KIMI_CLI_COMMAND: kimi
+      KIMI_CLI_WORK_DIR: /workspace
+      KIMI_SHARE_DIR: /home/appuser/.kimi-share
+      KIMI_CLI_MAX_STEPS_PER_TURN: "20"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    expose:
+      - "8000"
+    volumes:
+      # 把这里改成你的宿主机代码目录；如果只想让它在一个空目录里工作，保留默认也可以。
+      - ./workspace:/workspace
+      # Kimi CLI 会话持久化目录，建议保留。
+      - ./.docker/kimi-share:/home/appuser/.kimi-share
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"from urllib.request import urlopen; import sys; sys.exit(0 if urlopen('http://127.0.0.1:8000/health').status == 200 else 1)\""]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    container_name: kimi-chat-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      # NAS 上通常不要直接抢占 80，这里默认给 8088；如果你自己有反向代理，再改成需要的端口。
+      - "8088:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1/health >/dev/null 2>&1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:

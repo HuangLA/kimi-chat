@@ -1,0 +1,20 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.kimi-cli
+      args:
+        APP_UID: ${KIMI_CLI_UID:-1000}
+        APP_GID: ${KIMI_CLI_GID:-1000}
+    environment:
+      ENABLE_REAL_LLM: ${ENABLE_REAL_LLM:-true}
+      MOCK_LLM: ${MOCK_LLM:-false}
+      DEFAULT_MODEL: ${DEFAULT_MODEL:-kimi-for-coding}
+      KIMI_CLI_ENABLED: ${KIMI_CLI_ENABLED:-true}
+      KIMI_CLI_AUTO_APPROVE: ${KIMI_CLI_AUTO_APPROVE:-true}
+      KIMI_CLI_COMMAND: ${KIMI_CLI_COMMAND:-kimi}
+      KIMI_CLI_WORK_DIR: /workspace
+      KIMI_SHARE_DIR: /home/appuser/.kimi-share
+    volumes:
+      - ${KIMI_CLI_WORKSPACE:-./workspace}:/workspace
+      - ${KIMI_CLI_SHARE_PATH:-./.docker/kimi-share}:/home/appuser/.kimi-share
