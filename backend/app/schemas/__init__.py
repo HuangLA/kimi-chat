@@ -103,6 +103,7 @@ class ProviderGroup(BaseModel):
 
 class ProviderModeUpdate(BaseModel):
     api_key: str | None = Field(default=None, max_length=512)
+    use_server_fallback: bool = False
 
 
 class ProviderModeRead(BaseModel):
@@ -117,6 +118,7 @@ class ProviderModeRead(BaseModel):
     configured_by_user: bool
     masked_secret: str | None = None
     status_text: str
+    using_server_fallback: bool = False
 
 
 class ProviderSettingRead(BaseModel):

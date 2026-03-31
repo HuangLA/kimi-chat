@@ -63,6 +63,7 @@ describe("SettingsPage", () => {
             configured_by_user: false,
             masked_secret: null,
             status_text: "尚未配置开放平台 API Key。",
+            using_server_fallback: false,
           },
           {
             mode: "kimi_code_cli",
@@ -76,6 +77,7 @@ describe("SettingsPage", () => {
             configured_by_user: false,
             masked_secret: null,
             status_text: "尚未配置 Kimi Code Key。",
+            using_server_fallback: false,
           },
         ],
         models: [],
@@ -116,5 +118,12 @@ describe("SettingsPage", () => {
         api_key: "sk-kimi-123456",
       });
     });
+  });
+
+  it("shows which models each mode unlocks", async () => {
+    await renderPage();
+
+    expect(await screen.findByText("解锁模型：Kimi for Coding")).toBeInTheDocument();
+    expect(screen.getByText("解锁模型：Kimi K2.5 / Kimi K2 / Kimi K2 Thinking")).toBeInTheDocument();
   });
 });

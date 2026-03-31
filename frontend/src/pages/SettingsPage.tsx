@@ -23,6 +23,16 @@ function secretLabel(mode: { mode: string; kind: string }) {
   return "API Key";
 }
 
+function modeModelHint(modeId: string) {
+  if (modeId === "kimi_code_cli") {
+    return "解锁模型：Kimi for Coding";
+  }
+  if (modeId === "moonshot_api_key") {
+    return "解锁模型：Kimi K2.5 / Kimi K2 / Kimi K2 Thinking";
+  }
+  return "";
+}
+
 export default function SettingsPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -40,11 +50,13 @@ export default function SettingsPage() {
       provider,
       mode,
       apiKey,
+      useServerFallback,
     }: {
       provider: string;
       mode: string;
       apiKey?: string | null;
-    }) => saveProviderMode(provider, mode, { api_key: apiKey }),
+      useServerFallback?: boolean;
+    }) => saveProviderMode(provider, mode, { api_key: apiKey, use_server_fallback: useServerFallback }),
     onSuccess: async (_, variables) => {
       setDrafts((current) => ({ ...current, [draftKey(variables.provider, variables.mode)]: "" }));
       await Promise.all([
@@ -180,6 +192,9 @@ export default function SettingsPage() {
                         <div>
                           <h3 className="text-base font-medium text-mist">{mode.label}</h3>
                           <p className="mt-2 text-sm leading-6 text-cloud">{mode.description}</p>
+                          {modeModelHint(mode.mode) ? (
+                            <p className="mt-2 text-xs uppercase tracking-[0.16em] text-cloud/80">{modeModelHint(mode.mode)}</p>
+                          ) : null}
                         </div>
                         <div
                           className={cn(
@@ -236,6 +251,24 @@ export default function SettingsPage() {
                               {isRemoving ? "移除中..." : "移除"}
                             </GlassButton>
                           </div>
+                          {mode.connected && !mode.configured_by_user ? (
+                            <GlassButton
+                              className="w-full"
+                              disabled={isSaving}
+                              tone="subtle"
+                              type="button"
+                              onClick={() =>
+                                saveMutation.mutate({
+                                  provider: kimiGroup.provider,
+                                  mode: mode.mode,
+                                  apiKey: undefined,
+                                  useServerFallback: true,
+                                })
+                              }
+                            >
+                              {isSaving ? "启用中..." : "使用服务器内置 Key"}
+                            </GlassButton>
+                          ) : null}
                           {mode.kind === "local_cli" ? (
                             <GlassButton className="w-full" tone="subtle" type="button" onClick={() => providerSettingsQuery.refetch()}>
                               检查 CLI 状态
@@ -243,8 +276,11 @@ export default function SettingsPage() {
                           ) : null}
                           {mode.connected && !mode.configured_by_user ? (
                             <p className="text-xs leading-6 text-cloud">
-                              当前模式来自服务器环境变量。你也可以在这里保存自己的 Key 覆盖它。
+                              当前模式来自服务器环境变量。你可以直接启用服务器内置 Key，也可以在这里保存自己的 Key 覆盖它。
                             </p>
+                          ) : null}
+                          {mode.using_server_fallback && mode.configured_by_user ? (
+                            <p className="text-xs leading-6 text-cloud">当前账号正在使用服务器内置 Key。</p>
                           ) : null}
                         </div>
                       ) : (

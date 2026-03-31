@@ -53,6 +53,7 @@ class ResolvedModeState:
     available: bool
     masked_secret: str | None
     status_text: str
+    using_server_fallback: bool = False
 
 
 PROVIDER_SPECS: tuple[ProviderSpec, ...] = (
@@ -164,6 +165,7 @@ class ProviderSettingsService:
                             "configured_by_user": state.configured_by_user,
                             "masked_secret": state.masked_secret,
                             "status_text": state.status_text,
+                            "using_server_fallback": state.using_server_fallback,
                         }
                         for state in mode_states.values()
                     ],
@@ -243,14 +245,22 @@ class ProviderSettingsService:
         provider: str,
         auth_mode: str,
         api_key: str | None,
+        use_server_fallback: bool = False,
     ) -> dict[str, object]:
         provider_spec = self._provider_spec(provider)
         if provider_spec is None:
             raise ValueError(f"Unsupported provider: {provider}")
         mode_spec = self._auth_mode_spec(provider_spec, auth_mode)
 
-        if mode_spec.requires_secret and not (api_key or "").strip():
+        secret = (api_key or "").strip()
+        server_secret = str(getattr(settings, mode_spec.env_key, "") or "") if mode_spec.env_key else ""
+
+        if mode_spec.requires_secret and not use_server_fallback and not secret:
             raise ValueError("请填写有效的 API Key。")
+        if mode_spec.requires_secret and use_server_fallback and not server_secret:
+            raise ValueError("服务器当前没有可复用的内置 Key，请改为填写你自己的 Key。")
+        if mode_spec.requires_secret and secret:
+            self._validate_secret_for_mode(mode_spec.id, secret)
 
         stmt: Select[tuple[ProviderCredential]] = select(ProviderCredential).where(
             ProviderCredential.user_id == user_id,
@@ -262,7 +272,10 @@ class ProviderSettingsService:
             record = ProviderCredential(user_id=user_id, provider=provider, auth_mode=auth_mode)
 
         record.enabled = True
-        record.secret_encrypted = self._encrypt(api_key.strip()) if mode_spec.requires_secret and api_key else None
+        if mode_spec.requires_secret and secret:
+            record.secret_encrypted = self._encrypt(secret)
+        else:
+            record.secret_encrypted = None
         db.add(record)
         db.commit()
 
@@ -320,11 +333,22 @@ class ProviderSettingsService:
         for mode_spec in provider_spec.auth_modes:
             record = credential_map.get((provider_spec.id, mode_spec.id))
             configured_by_user = record is not None
-            secret = self._decrypt(record.secret_encrypted) if record and record.secret_encrypted else None
-            if allow_env_fallback and not secret and mode_spec.env_key:
-                secret = str(getattr(settings, mode_spec.env_key, "") or "")
+            saved_secret = self._decrypt(record.secret_encrypted) if record and record.secret_encrypted else None
+            server_secret = str(getattr(settings, mode_spec.env_key, "") or "") if mode_spec.env_key else ""
+            secret = saved_secret
+            using_server_fallback = False
+            if not secret and server_secret and (allow_env_fallback or configured_by_user):
+                secret = server_secret
+                using_server_fallback = True
             connected = configured_by_user if not mode_spec.requires_secret else bool(secret)
-            available, status_text = self._availability_for_mode(provider_spec.id, mode_spec, configured_by_user, secret)
+            available, status_text = self._availability_for_mode(
+                provider_spec.id,
+                mode_spec,
+                configured_by_user,
+                secret,
+                using_server_fallback=using_server_fallback,
+                has_saved_secret=bool(saved_secret),
+            )
             states[mode_spec.id] = ResolvedModeState(
                 spec=mode_spec,
                 configured_by_user=configured_by_user,
@@ -333,6 +357,7 @@ class ProviderSettingsService:
                 available=available,
                 masked_secret=self._mask_secret(secret) if secret else None,
                 status_text=status_text,
+                using_server_fallback=using_server_fallback,
             )
         return states
 
@@ -342,6 +367,9 @@ class ProviderSettingsService:
         mode_spec: AuthModeSpec,
         configured_by_user: bool,
         secret: str | None,
+        *,
+        using_server_fallback: bool,
+        has_saved_secret: bool,
     ) -> tuple[bool, str]:
         if settings.mock_llm or not settings.enable_real_llm:
             if mode_spec.requires_secret:
@@ -355,6 +383,10 @@ class ProviderSettingsService:
 
         if mode_spec.id == "moonshot_api_key":
             if secret:
+                if using_server_fallback and configured_by_user and not has_saved_secret:
+                    return True, "当前账号正在使用服务器内置开放平台 Key。"
+                if using_server_fallback and not configured_by_user:
+                    return True, "服务器已配置开放平台 Key。点击“使用服务器内置 Key”后，聊天页就会显示这些模型。"
                 return True, "开放平台 Key 已就绪。"
             return False, "尚未配置开放平台 API Key。"
 
@@ -367,9 +399,27 @@ class ProviderSettingsService:
                 return False, "已保存 Key，但当前未开启 Kimi CLI 自动批准模式。"
             if not kimi_cli_service.resolve_command():
                 return False, "已保存 Key，但未检测到 Kimi CLI。"
+            if using_server_fallback and configured_by_user and not has_saved_secret:
+                return True, "当前账号正在使用服务器内置 Kimi Code Key，Kimi CLI 已就绪。"
+            if using_server_fallback and not configured_by_user:
+                return True, "服务器上的 Kimi CLI 已就绪。点击“使用服务器内置 Key”后，聊天页就会显示 Kimi for Coding。"
             return True, "Kimi CLI 已就绪。"
 
         return False, "当前模式不可用。"
+
+    def _validate_secret_for_mode(self, auth_mode: str, secret: str) -> None:
+        if auth_mode == "moonshot_api_key" and secret.startswith("sk-kimi-"):
+            raise ValueError(
+                "你填写的是 Kimi Code Key，不是开放平台 API Key。"
+                " `Kimi K2.5 / K2 / K2 Thinking` 需要填写开放平台 Key；"
+                " `Kimi for Coding` 才使用 `Kimi Code Key + CLI`。"
+            )
+
+        if auth_mode == "kimi_code_cli" and not secret.startswith("sk-kimi-"):
+            raise ValueError(
+                "`Kimi Code Key + CLI` 需要 `sk-kimi-` 开头的 Key。"
+                " 如果你要使用 `Kimi K2.5 / K2 / K2 Thinking`，请把这个 Key 填到“开放平台 API Key”之外的正确位置。"
+            )
 
     def _resolve_model_auth(
         self,

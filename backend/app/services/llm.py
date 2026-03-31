@@ -74,7 +74,13 @@ class LLMService:
                 ) as response:
                     if response.status_code >= 400:
                         detail = await response.aread()
-                        raise LLMProviderError(detail.decode("utf-8", errors="ignore") or f"HTTP {response.status_code}")
+                        raise LLMProviderError(
+                            self._format_compatible_api_error(
+                                detail.decode("utf-8", errors="ignore"),
+                                model_info,
+                                response.status_code,
+                            )
+                        )
 
                     async for line in response.aiter_lines():
                         if not line or not line.startswith("data:"):
@@ -138,6 +144,36 @@ class LLMService:
 
     def _chunk_text(self, text: str, size: int) -> list[str]:
         return [text[index : index + size] for index in range(0, len(text), size)]
+
+    def _format_compatible_api_error(
+        self,
+        raw_detail: str,
+        model_info: dict[str, object],
+        status_code: int,
+    ) -> str:
+        detail = raw_detail.strip()
+        try:
+            payload = json.loads(detail)
+        except json.JSONDecodeError:
+            return detail or f"HTTP {status_code}"
+
+        error = payload.get("error")
+        if not isinstance(error, dict):
+            return detail or f"HTTP {status_code}"
+
+        error_type = str(error.get("type") or "").strip()
+        error_message = str(error.get("message") or "").strip()
+        model_label = str(model_info.get("label") or model_info.get("id") or "当前模型")
+
+        if error_type == "invalid_authentication_error":
+            return (
+                f"{model_label} 的开放平台 API Key 无效。"
+                " 如果你现在填的是 `sk-kimi-...`，说明你把 Kimi Code Key 填到了开放平台位置。"
+                " 请到设置页把 `Kimi K2.5 / K2 / K2 Thinking` 对应的 Key 改成开放平台 API Key，"
+                " 或者改用 `Kimi for Coding` + `Kimi Code Key + CLI`。"
+            )
+
+        return error_message or detail or f"HTTP {status_code}"
 
 
 llm_service = LLMService()

@@ -65,6 +65,7 @@ export interface ProviderModeSetting {
   configured_by_user: boolean;
   masked_secret?: string | null;
   status_text: string;
+  using_server_fallback?: boolean;
 }
 
 export interface ProviderSetting {
@@ -85,4 +86,5 @@ export interface ChatRequestPayload {
 
 export interface ProviderModeUpdatePayload {
   api_key?: string | null;
+  use_server_fallback?: boolean;
 }
