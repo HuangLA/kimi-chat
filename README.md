@@ -1,5 +1,7 @@
 # Kimi Chat Workspace
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
+
 多用户 Kimi 聊天应用，包含 FastAPI 后端、React + TypeScript 前端、PostgreSQL 数据库和 Docker 部署配置。
 
 ## 主要特性

@@ -7,6 +7,7 @@ name = "kimi-chat-backend"
 version = "0.1.0"
 description = "FastAPI backend for a multi-user LLM chat application."
 requires-python = ">=3.11"
+license = { text = "LicenseRef-MITNC-1.0" }
 dependencies = [
   "alembic>=1.13.0",
   "bcrypt>=4.1.3,<6.0.0",
